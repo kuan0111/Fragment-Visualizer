@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF--8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Peptide Fragment Visualizer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      /* For custom scrollbars */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #e7e5e4; /* stone-200 */
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #a8a29e; /* stone-400 */
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #78716c; /* stone-500 */
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.1.0",
+    "react-dom/": "https://esm.sh/react-dom@^19.1.0/",
+    "react/": "https://esm.sh/react@^19.1.0/"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-stone-100 text-gray-800 antialiased">
+    <div id="root"></div>
+    <script type="module">
+      import React, { useState, useMemo, useRef } from 'https://esm.sh/react@18.2.0';
+      import ReactDOM from 'https://esm.sh/react-dom@18.2.0/client';
+
+      // --- START: constants.js ---
+      const DEFAULT_PEPTIDE_INPUT = {
+        pepSequence: "RELEELNVPGEIVESLSSSEESITRINKKIEKFQSEEQQQTEDELQDKIHPFAQTQSLVYPFPGPIPNSLPQNIPPLTQTPVVVPPFLQPEVMGVSKVKEAMAPKHKEMPFPKYPVEPFTESQSLTLTDVENLHLPLPLLQSWMHQPHQPLPPTVMFPPQSVLSLSQSKVLPVPQKAVPYPQRDMPIQAFLLYQEPVLGPVRGPFPIIV",
+        repeatingUnit: 40,
+        highlights: [
+          { id: 'default-1', positions: '3', color: '#ef4444' }, // Red
+        ],
+        fragmentSets: [
+          { a: "", b: "1,2,3,4,5,6", c: "", x: "", y: "1,2,3,4,5,6", z: "", color: "#dc2626" }, // Red
+          { a: "", b: "", c: "", x: "", y: "", z: "", color: "#2563eb" }, // Blue
+          { a: "", b: "", c: "", x: "", y: "", z: "", color: "#16a34a" },       // Green
+          { a: "", b: "", c: "", x: "", y: "", z: "", color: "#ca8a04" },       // Gold
+          { a: "", b: "", c: "", x: "", y: "", z: "", color: "#9333ea" },       // Purple
+          { a: "", b: "", c: "", x: "", y: "", z: "", color: "#f97316" },       // Orange
+        ],
+        ptms: [
+          { id: '1', positions: '5', symbol: 'dot', color: '#000000' },
+        ]
+      };
+
+      const PTM_SYMBOLS = {
+        dot: { symbol: '•', name: 'Dot' },
+        square: { symbol: '■', name: 'Square' },
+        open_square: { symbol: '□', name: 'Open Square' },
+        diamond: { symbol: '♦', name: 'Diamond' },
+        open_diamond: { symbol: '◇', name: 'Open Diamond' },
+        triangle: { symbol: '▲', name: 'Triangle' },
+      };
+      
+      const DEFAULT_COLORS = ["#dc2626", "#2563eb", "#16a34a", "#ca8a04", "#9333ea", "#f97316", "#1f2937", "#6b7280"];
+
+      const SVG_CONSTANTS = {
+        CHAR_WIDTH: 40,
+        LINE_HEIGHT: 100,
+        FONT_SIZE: 40,
+        FONT_FAMILY: "'Courier New', Courier, monospace",
+        PTM_FONT_SIZE: 14,
+        LABEL_FONT_SIZE: 18,
+        TOP_MARGIN: 60,
+        LEFT_MARGIN: 60,
+        PTM_OFFSET_Y_TOP: 10,
+        PTM_STAGGER_X: 12,
+      };
+      // --- END: constants.js ---
+
+      // --- START: components/InputPanel.jsx ---
+      const Card = ({ title, children, defaultOpen = false }) => {
+        const [isOpen, setIsOpen] = React.useState(defaultOpen);
+        return React.createElement(
+          'div',
+          { className: "bg-white border border-[#ceb888] rounded-lg overflow-hidden mb-4 shadow-sm" },
+          React.createElement(
+            'h3',
+            {
+              className: "text-lg font-semibold bg-[#ceb888] text-[#782f40] px-4 py-2 cursor-pointer flex justify-between items-center",
+              onClick: () => setIsOpen(!isOpen),
+            },
+            title,
+            React.createElement('span', null, isOpen ? '−' : '+')
+          ),
+          isOpen && React.createElement('div', { className: "p-4" }, children)
+        );
+      };
+
+      const LabeledInput = ({ label, value, onChange, type = "text" }) => React.createElement(
+        'div',
+        { className: "flex flex-col" },
+        React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-1" }, label),
+        React.createElement('input', {
+          type: type,
+          value: value,
+          onChange: onChange,
+          className: "bg-white border border-[#ceb888] rounded-md px-3 py-1.5 focus:ring-2 focus:ring-[#782f40] focus:outline-none transition h-8",
+        })
+      );
+
+      const LabeledTextarea = ({ label, value, onChange, rows = 3 }) => React.createElement(
+        'div',
+        null,
+        React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-1 block" }, label),
+        React.createElement('textarea', {
+          value: value,
+          onChange: onChange,
+          rows: rows,
+          className: "w-full bg-white border border-[#ceb888] rounded-md px-3 py-1.5 focus:ring-2 focus:ring-[#782f40] focus:outline-none transition font-mono text-sm",
+          spellCheck: "false",
+        })
+      );
+      
+       const ColorPalette = ({ selectedColor, onColorChange }) => {
+          const isCustom = !DEFAULT_COLORS.includes(selectedColor);
+
+          return React.createElement('div', { className: "flex items-center gap-1.5 flex-wrap" },
+              ...DEFAULT_COLORS.map(color => (
+                  React.createElement('button', {
+                      key: color,
+                      onClick: () => onColorChange(color),
+                      className: `w-6 h-6 rounded-full border-2 transition-all ${selectedColor === color ? 'border-[#782f40] ring-2 ring-offset-1 ring-[#782f40]/50' : 'border-stone-300'}`,
+                      style: { backgroundColor: color },
+                      title: color,
+                  })
+              )),
+              React.createElement('div', { className: "relative w-6 h-6" },
+                  React.createElement('input', {
+                      type: "color",
+                      value: isCustom ? selectedColor : '#000000',
+                      onChange: e => onColorChange(e.target.value),
+                      className: "w-full h-full p-0 border-0 rounded-full cursor-pointer opacity-0 absolute inset-0",
+                      title: "Select custom color"
+                  }),
+                  React.createElement('div', {
+                      className: `w-full h-full rounded-full border-2 pointer-events-none ${isCustom ? 'border-[#782f40] ring-2 ring-offset-1 ring-[#782f40]/50' : 'border-stone-300'}`,
+                      style: {
+                          background: isCustom ? selectedColor : 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+                      },
+                  })
+              )
+          );
+      };
+
+      const FragmentInputGroup = ({ fragmentSet, onChange, index }) => {
+          const handleIonChange = (ion, value) => {
+              onChange({ ...fragmentSet, [ion]: value });
+          };
+          
+          return React.createElement(Card, { title: `Fragment Set ${index + 1}`, defaultOpen: index < 2 },
+              React.createElement('div', { className: "space-y-4" },
+                  React.createElement('div', null,
+                      React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-2 block" }, "Color"),
+                      React.createElement(ColorPalette, {
+                        selectedColor: fragmentSet.color,
+                        onColorChange: (color) => onChange({...fragmentSet, color: color}),
+                      })
+                  ),
+                  React.createElement('div', { className: "grid grid-cols-3 md:grid-cols-3 gap-4" },
+                      React.createElement('div', { className: "flex items-center gap-2 col-span-3" },
+                           React.createElement('span', { className: "font-semibold text-gray-800" }, "N-Terminus Ions")
+                      ),
+                      React.createElement(LabeledInput, { label: "a-ions", value: fragmentSet.a, onChange: (e) => handleIonChange('a', e.target.value) }),
+                      React.createElement(LabeledInput, { label: "b-ions", value: fragmentSet.b, onChange: (e) => handleIonChange('b', e.target.value) }),
+                      React.createElement(LabeledInput, { label: "c-ions", value: fragmentSet.c, onChange: (e) => handleIonChange('c', e.target.value) }),
+                       React.createElement('div', { className: "col-span-3 border-t border-[#ceb888] my-2" }),
+                       React.createElement('div', { className: "flex items-center gap-2 col-span-3" },
+                          React.createElement('span', { className: "font-semibold text-gray-800" }, "C-Terminus Ions")
+                      ),
+                      React.createElement(LabeledInput, { label: "x-ions", value: fragmentSet.x, onChange: (e) => handleIonChange('x', e.target.value) }),
+                      React.createElement(LabeledInput, { label: "y-ions", value: fragmentSet.y, onChange: (e) => handleIonChange('y', e.target.value) }),
+                      React.createElement(LabeledInput, { label: "z-ions", value: fragmentSet.z, onChange: (e) => handleIonChange('z', e.target.value) })
+                  )
+              )
+          );
+      };
+
+      const InputPanel = ({ data, setData }) => {
+          const handleFragmentChange = (index, updatedSet) => {
+              const newSets = [...data.fragmentSets];
+              newSets[index] = updatedSet;
+              setData({ ...data, fragmentSets: newSets });
+          };
+          
+          const handleHighlightChange = (id, field, value) => {
+              setData(prevData => ({
+                  ...prevData,
+                  highlights: prevData.highlights.map(h => h.id === id ? { ...h, [field]: value } : h)
+              }));
+          };
+
+          const handleAddHighlight = () => {
+              const newHighlight = {
+                  id: Date.now().toString(),
+                  positions: '',
+                  color: '#ceb888',
+              };
+              setData(prevData => ({...prevData, highlights: [...prevData.highlights, newHighlight]}));
+          };
+          
+          const handleRemoveHighlight = (id) => {
+              setData(prevData => ({
+                  ...prevData,
+                  highlights: prevData.highlights.filter(h => h.id !== id)
+              }));
+          };
+
+          const handlePtmChange = (id, field, value) => {
+              setData(prevData => ({
+                  ...prevData,
+                  ptms: prevData.ptms.map(ptm => ptm.id === id ? { ...ptm, [field]: value } : ptm)
+              }));
+          };
+
+          const handleAddPtm = () => {
+              const newPtm = {
+                  id: Date.now().toString(),
+                  positions: '',
+                  symbol: 'dot',
+                  color: '#782f40',
+              };
+              setData(prevData => ({...prevData, ptms: [...prevData.ptms, newPtm]}));
+          };
+          
+          const handleRemovePtm = (id) => {
+              setData(prevData => ({
+                  ...prevData,
+                  ptms: prevData.ptms.filter(ptm => ptm.id !== id)
+              }));
+          };
+
+          return React.createElement('div', { className: "w-full md:w-[550px] lg:w-[650px] h-full flex-shrink-0 bg-stone-50 border-r border-[#ceb888] p-4 overflow-y-auto" },
+              React.createElement('h2', { className: "text-2xl font-bold mb-4 text-[#782f40]" }, "Peptide Settings"),
+              React.createElement(Card, { title: "Sequence & Display", defaultOpen: true },
+                  React.createElement('div', { className: "space-y-4" },
+                      React.createElement(LabeledTextarea, { label: "Peptide Sequence (Pep)", value: data.pepSequence, onChange: e => setData({...data, pepSequence: e.target.value}), rows: 5 }),
+                      React.createElement(LabeledInput, { label: "Repeating Unit (Wrap length)", type: "number", value: data.repeatingUnit, onChange: e => setData({...data, repeatingUnit: Math.max(1, parseInt(e.target.value, 10) || 1)}) })
+                  )
+              ),
+              React.createElement(Card, { title: "Highlights", defaultOpen: true },
+                  React.createElement('div', { className: "space-y-4" },
+                      data.highlights.map((h) => (
+                          React.createElement('div', { key: h.id, className: "p-2 border border-[#ceb888]/50 rounded-md space-y-3" },
+                              React.createElement('div', { className: "flex gap-2 items-end" },
+                                  React.createElement('div', { className: "flex-grow" },
+                                      React.createElement(LabeledInput, { label: "Positions", value: h.positions, onChange: e => handleHighlightChange(h.id, 'positions', e.target.value) })
+                                  ),
+                                  React.createElement('button', {
+                                      onClick: () => handleRemoveHighlight(h.id),
+                                      className: "flex-shrink-0 w-8 bg-[#782f40] hover:bg-[#5c2532] text-white font-bold h-8 rounded-md transition-colors flex items-center justify-center"
+                                  }, '−')
+                              ),
+                              React.createElement('div', null,
+                                  React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-1 block" }, "Color"),
+                                  React.createElement(ColorPalette, {
+                                      selectedColor: h.color,
+                                      onColorChange: color => handleHighlightChange(h.id, 'color', color)
+                                  })
+                              )
+                          )
+                      )),
+                      React.createElement('button', { onClick: handleAddHighlight, className: "w-full bg-[#ceb888] hover:bg-[#b9a57e] text-[#782f40] font-bold py-2 px-4 rounded-lg transition-colors" }, "Add Highlight")
+                  )
+              ),
+              React.createElement(Card, { title: "Fragment Sets" },
+                  data.fragmentSets.map((fs, index) => (
+                      React.createElement(FragmentInputGroup, { key: index, fragmentSet: fs, onChange: (updated) => handleFragmentChange(index, updated), index: index })
+                  ))
+              ),
+              React.createElement(Card, { title: "Post-Translational Modifications (PTMs)" },
+                  React.createElement('div', { className: "space-y-4" },
+                      data.ptms.map((ptm) => (
+                          React.createElement('div', { key: ptm.id, className: "p-2 border border-[#ceb888]/50 rounded-md space-y-3" },
+                              React.createElement('div', { className: "flex gap-2 items-end" },
+                                  React.createElement('div', { className: "flex-grow" },
+                                      React.createElement(LabeledInput, { label: "Positions", value: ptm.positions, onChange: e => handlePtmChange(ptm.id, 'positions', e.target.value) })
+                                  ),
+                                  React.createElement('div', { className: "w-1/3" },
+                                      React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-1 block" }, "Symbol"),
+                                      React.createElement('select', {
+                                          value: ptm.symbol,
+                                          onChange: e => handlePtmChange(ptm.id, 'symbol', e.target.value),
+                                          className: "w-full bg-white border border-[#ceb888] rounded-md px-2 py-1.5 h-8 focus:ring-2 focus:ring-[#782f40] focus:outline-none transition"
+                                      },
+                                          ...Object.entries(PTM_SYMBOLS).map(([key, { symbol, name }]) => (
+                                              React.createElement('option', { key: key, value: key }, `${symbol} ${name}`)
+                                          ))
+                                      )
+                                  ),
+                                  React.createElement('button', {
+                                      onClick: () => handleRemovePtm(ptm.id),
+                                      className: "flex-shrink-0 w-8 bg-[#782f40] hover:bg-[#5c2532] text-white font-bold h-8 rounded-md transition-colors flex items-center justify-center"
+                                  }, '−')
+                              ),
+                              React.createElement('div', null,
+                                  React.createElement('label', { className: "text-sm font-medium text-gray-700 mb-1 block" }, "Color"),
+                                  React.createElement(ColorPalette, {
+                                      selectedColor: ptm.color,
+                                      onColorChange: color => handlePtmChange(ptm.id, 'color', color)
+                                  })
+                              )
+                          )
+                      )),
+                      React.createElement('button', { onClick: handleAddPtm, className: "w-full bg-[#ceb888] hover:bg-[#b9a57e] text-[#782f40] font-bold py-2 px-4 rounded-lg transition-colors" }, "Add PTM")
+                  )
+              )
+          );
+      };
+      // --- END: components/InputPanel.jsx ---
+
+      // --- START: components/PeptideVisualizer.jsx ---
+      const getFragmentPath = (type) => {
+        const isNTerm = ['a', 'b', 'c'].includes(type);
+        const { CHAR_WIDTH } = SVG_CONSTANTS;
+
+        const labelYCoords = { a: -25, b: -15, c: -5, x: 45, y: 55, z: 65 };
+        
+        const endY = labelYCoords[type];
+        const startY = 30; 
+
+        if (isNTerm) {
+            const startX = CHAR_WIDTH;
+            const h = -15; // Short horizontal line pointing left
+            return `M ${startX},${startY} V ${endY} h ${h}`;
+        } else {
+            const startX = 0;
+            const h = 15; // Short horizontal line pointing right
+            return `M ${startX},${startY} V ${endY} h ${h}`;
+        }
+      };
+
+      const PeptideVisualizer = ({ processedData, fragmentSets }) => {
+        const { rows } = processedData;
+        const svgRef = useRef(null);
+        
+        const handleExportSVG = () => {
+          if (svgRef.current) {
+            const svgData = new XMLSerializer().serializeToString(svgRef.current);
+            const blob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'peptide-visualization.svg';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          }
+        };
+
+        if (!rows || rows.length === 0) {
+          return React.createElement('div', { className: "flex-grow flex items-center justify-center bg-white" },
+            React.createElement('p', { className: "text-gray-500" }, "Enter peptide data to see visualization.")
+          );
+        }
+        
+        const repeatingUnit = rows[0]?.length || 1;
+        const svgWidth = SVG_CONSTANTS.LEFT_MARGIN + (repeatingUnit * SVG_CONSTANTS.CHAR_WIDTH) + 60;
+        const svgHeight = SVG_CONSTANTS.TOP_MARGIN + (rows.length * SVG_CONSTANTS.LINE_HEIGHT) + 20;
+
+        return React.createElement('div', { className: "flex-grow p-4 bg-white flex flex-col relative" },
+          React.createElement('div', { className: "flex-shrink-0 mb-4 flex justify-between items-center" },
+            React.createElement('div', null,
+              React.createElement('h1', { className: "text-3xl font-bold text-[#782f40]" }, "Fragment Visualizer"),
+              React.createElement('p', { className: "text-sm text-gray-500 italic mt-1" }, 
+                "Produced by Kuan-Lu Wu.",
+                React.createElement('br'),
+                "Inspired by Dr. Steven A. DeFiglia."
+              )
+            ),
+            React.createElement('button', {
+              onClick: handleExportSVG,
+              className: "bg-[#782f40] hover:bg-[#5c2532] text-white font-bold py-2 px-4 rounded-lg inline-flex items-center transition-colors shadow-md disabled:opacity-50 disabled:cursor-not-allowed",
+              disabled: !svgRef.current,
+            },
+            React.createElement('svg', { xmlns: "http://www.w3.org/2000/svg", className: "h-5 w-5 mr-2", viewBox: "0 0 20 20", fill: "currentColor" },
+              React.createElement('path', { fillRule: "evenodd", d: "M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z", clipRule: "evenodd" })
+            ),
+            React.createElement('span', null, "Export as SVG")
+          )),
+          React.createElement('div', { className: "flex-grow overflow-auto" },
+            React.createElement('svg', { ref: svgRef, width: svgWidth, height: svgHeight, className: "bg-white border border-[#ceb888] rounded-md" },
+              React.createElement('defs', null,
+                React.createElement('style', null, `
+                  .amino-acid { font-family: ${SVG_CONSTANTS.FONT_FAMILY}; font-size: ${SVG_CONSTANTS.FONT_SIZE}px; font-weight: bold; }
+                  .ptm-symbol { font-family: 'Segoe UI Symbol', sans-serif; font-size: ${SVG_CONSTANTS.PTM_FONT_SIZE}px; }
+                  .axis-label { font-family: 'Arial', sans-serif; font-size: ${SVG_CONSTANTS.LABEL_FONT_SIZE}px; }
+                `)
+              ),
+              React.createElement('g', { transform: `translate(${SVG_CONSTANTS.LEFT_MARGIN}, ${SVG_CONSTANTS.TOP_MARGIN})` },
+                rows.map((row, rowIndex) => {
+                  const rowWidth = row.length * SVG_CONSTANTS.CHAR_WIDTH;
+                  const rowActiveIons = new Set();
+                  row.forEach(acid => {
+                    acid.fragments.forEach(frag => {
+                      rowActiveIons.add(frag.type);
+                    });
+                  });
+
+                  return React.createElement('g', { key: rowIndex, transform: `translate(0, ${rowIndex * SVG_CONSTANTS.LINE_HEIGHT})` },
+                    React.createElement('g', { className: "axis-label", fill: "black" },
+                      rowActiveIons.has('a') && React.createElement('text', { x: -45, y: -25 }, 'a'),
+                      rowActiveIons.has('b') && React.createElement('text', { x: -35, y: -15 }, 'b'),
+                      rowActiveIons.has('c') && React.createElement('text', { x: -25, y: -5 }, 'c')
+                    ),
+                    React.createElement('g', { className: "axis-label", fill: "black" },
+                      rowActiveIons.has('x') && React.createElement('text', { x: rowWidth + 15, y: 45 }, 'x'),
+                      rowActiveIons.has('y') && React.createElement('text', { x: rowWidth + 25, y: 55 }, 'y'),
+                      rowActiveIons.has('z') && React.createElement('text', { x: rowWidth + 35, y: 65 }, 'z')
+                    ),
+                    row.length > 0 && React.createElement(React.Fragment, null,
+                        React.createElement('text', {
+                          x: -10,
+                          y: 30,
+                          className: "axis-label",
+                          fill: "grey",
+                          textAnchor: "end",
+                          fontSize: SVG_CONSTANTS.LABEL_FONT_SIZE * 1.2,
+                          fontWeight: "bold",
+                          dominantBaseline: "middle",
+                        }, row[0].index + 1),
+                        React.createElement('text', {
+                          x: rowWidth + 5,
+                          y: 30,
+                          className: "axis-label",
+                          fill: "grey",
+                          textAnchor: "start",
+                          fontSize: SVG_CONSTANTS.LABEL_FONT_SIZE * 1.2,
+                          fontWeight: "bold",
+                          dominantBaseline: "middle",
+                        }, row[row.length - 1].index + 1)
+                    ),
+                    row.map((acid, colIndex) => {
+                      const x = colIndex * SVG_CONSTANTS.CHAR_WIDTH;
+                      const y = 0;
+                      return React.createElement('g', { key: `${rowIndex}-${colIndex}`, transform: `translate(${x}, ${y})` },
+                        acid.fragments.map((frag, fragIndex) => (
+                          React.createElement('path', {
+                            key: fragIndex,
+                            d: getFragmentPath(frag.type),
+                            fill: "none",
+                            stroke: frag.color,
+                            strokeWidth: "3.5",
+                          })
+                        )),
+                        React.createElement('text', {
+                          x: SVG_CONSTANTS.CHAR_WIDTH / 2, y: "30", className: "amino-acid", fill: acid.highlightColor || 'black', textAnchor: "middle", dominantBaseline: "middle",
+                        }, acid.char),
+                        acid.ptms.length > 0 && (() => {
+                            const numPtms = acid.ptms.length;
+                            const totalPtmWidth = (numPtms - 1) * SVG_CONSTANTS.PTM_STAGGER_X;
+                            const ptmBlockStartX = (SVG_CONSTANTS.CHAR_WIDTH / 2) - totalPtmWidth / 2;
+                            return acid.ptms.map((ptm, ptmIndex) => {
+                                const ptmInfo = PTM_SYMBOLS[ptm.symbol];
+                                const symbol = ptmInfo ? ptmInfo.symbol : '';
+                                const ptmX = ptmBlockStartX + (ptmIndex * SVG_CONSTANTS.PTM_STAGGER_X);
+                                const ptmY = SVG_CONSTANTS.PTM_OFFSET_Y_TOP;
+                                return React.createElement('text', {
+                                    key: ptmIndex,
+                                    x: ptmX,
+                                    y: ptmY,
+                                    className: "ptm-symbol",
+                                    fill: ptm.color,
+                                    textAnchor: "middle",
+                                    dominantBaseline: "middle"
+                                }, symbol);
+                            });
+                        })()
+                      );
+                    })
+                  );
+                })
+              )
+            )
+          )
+        );
+      };
+      // --- END: components/PeptideVisualizer.jsx ---
+
+      // --- START: App.jsx ---
+      const parseNumbers = (str) => {
+        if (!str) return [];
+        return str.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+      };
+
+      function App() {
+        const [inputData, setInputData] = useState(DEFAULT_PEPTIDE_INPUT);
+
+        const processedData = useMemo(() => {
+          const { pepSequence, repeatingUnit, fragmentSets, ptms, highlights } = inputData;
+          const IPL = pepSequence.length;
+          
+          if (IPL === 0) {
+            return { rows: [] };
+          }
+
+          const allAcids = pepSequence.split('').map((char, index) => ({
+            char,
+            highlightColor: null,
+            fragments: [],
+            ptms: [],
+            index,
+          }));
+          
+          highlights.forEach((h) => {
+              if (!h.positions) return;
+              parseNumbers(h.positions).forEach(pos => {
+                  const index = pos - 1;
+                  if (index >= 0 && index < IPL) {
+                      allAcids[index].highlightColor = h.color;
+                  }
+              });
+          });
+
+          ptms.forEach((ptm) => {
+              if(!ptm.positions) return;
+              parseNumbers(ptm.positions).forEach(pos => {
+                  const index = pos - 1;
+                  if(index >=0 && index < IPL) {
+                      allAcids[index].ptms.push({ symbol: ptm.symbol, color: ptm.color });
+                  }
+              });
+          });
+
+          fragmentSets.forEach((set, setIndex) => {
+              Object.entries(set).forEach(([key, value]) => {
+                  if (key === 'color' || !value) return;
+                  
+                  const type = key;
+                  const positions = parseNumbers(value);
+                  
+                  positions.forEach(pos => {
+                    const isNTerm = ['a', 'b', 'c'].includes(type);
+
+                    if (pos > 0 && pos <= IPL) {
+                        const fragment = { type, color: set.color, setIndex };
+                        const attachIndex = isNTerm ? pos - 1 : IPL - pos;
+                        if (attachIndex >= 0 && attachIndex < IPL) {
+                            allAcids[attachIndex].fragments.push(fragment);
+                        }
+                    }
+                  });
+              });
+          });
+
+          const rows = [];
+          for (let i = 0; i < IPL; i += repeatingUnit) {
+            rows.push(allAcids.slice(i, i + repeatingUnit));
+          }
+
+          return { rows };
+        }, [inputData]);
+
+        return React.createElement('div', { className: "flex flex-col md:flex-row h-screen w-screen bg-stone-100 text-gray-800" },
+          React.createElement('header', { className: "md:hidden p-4 bg-white border-b border-[#ceb888]" },
+            React.createElement('h1', { className: "text-xl font-bold text-[#782f40]" }, "Peptide Fragment Visualizer")
+          ),
+          React.createElement(InputPanel, { data: inputData, setData: setInputData }),
+          React.createElement(PeptideVisualizer, { processedData: processedData, fragmentSets: inputData.fragmentSets })
+        );
+      }
+      // --- END: App.jsx ---
+
+      // --- START: index.jsx ---
+      const rootElement = document.getElementById('root');
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(
+        React.createElement(React.StrictMode, null, React.createElement(App))
+      );
+      // --- END: index.jsx ---
+    </script>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "name": "Terrapin GUI",
+  "description": "An interactive web application to visualize peptide sequences with their corresponding fragmentation patterns (MS/MS data) and post-translational modifications (PTMs). Users can input a peptide sequence, specify fragment ions (a, b, c, x, y, z series), and define PTMs to generate a clear, color-coded diagram similar to those used in mass spectrometry analysis.",
+  "requestFramePermissions": []
+}
